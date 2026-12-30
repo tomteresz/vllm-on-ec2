@@ -30,6 +30,18 @@ This guide installs and runs **vLLM** on an AWS EC2 instance with an NVIDIA GPU.
 - **Persistent service** — systemd starts vLLM on boot and retries failed starts after 15 seconds.
 - **CloudWatch monitoring** — Collect GPU and memory metrics and scrape vLLM's Prometheus endpoint.
 
+## 🏗️ Architecture
+
+The GPU host runs in a public subnet with an encrypted root volume. Terraform requires IMDSv2 and attaches an IAM role for CloudWatch. Use SSH for administration and tunnel API traffic to the loopback interface.
+
+```text
+Workstation  ── SSH tunnel ──►  EC2  ──►  vLLM on localhost:8000
+                                            │
+                                        /metrics
+                                            ▼
+CloudWatch   ◄────────────────────  CloudWatch Agent
+```
+
 ## 📋 Prerequisites
 
 Run Terraform **1.16.4** from the repository root. The defaults target `eu-central-1` and require AWS credentials with provisioning permissions, Spot quota and capacity for a `g4dn.xlarge`, and an SSH client.
@@ -168,6 +180,8 @@ sudo tail -n 50 /opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.lo
 
 In CloudWatch, check for recent GPU and memory data in `GPU/vLLM`, scrape events in the `/aws/ec2/vllm-metrics` log group and inference metrics in `vLLM/Inference`. Review the [dashboard](terraform/test_gpu_ec2.json) named `CloudWatch-Dashboard-4-test-gpu-ec2-resource` in `eu-central-1`.
 
+**Metric extraction still needs verification.** The agent sets the inference namespace without defining `metric_declaration` selectors or dimensions. Inspect the emitted events and verify that CloudWatch extracts the expected metrics before configuring alarms. See the [AWS Prometheus configuration guide](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Agent-PrometheusEC2.html).
+
 ## ⚙️ Run vLLM as a Service
 
 The bootstrap script creates `/etc/systemd/system/vllm.service` and runs it as `ec2-user` from `/home/ec2-user/vllm`. The service reads its settings from `/home/ec2-user/vllm/model.cfg`.
@@ -210,6 +224,14 @@ To verify boot recovery, reboot during a planned interruption, reconnect and rep
 | `curl http://127.0.0.1:8000/v1/models` | Check vLLM API availability |
 
 ## ⚠️ Troubleshooting
+
+| Symptom | Checks |
+| --- | --- |
+| SSH times out | Verify Spot instance state, public IP, key and current client IP allowlist. |
+| Virtual environment is missing | Check cloud-init and user data logs for agent or package failures. |
+| API connection refused | Check `/health` on the host, model loading logs and SSH tunnel. |
+| Prometheus scrape errors | Verify `/metrics` after startup. The agent starts before the model server. |
+| Logs arrive without inference metrics | Inspect metric declarations, names, dimensions and agent errors. |
 
 ### `nvidia-smi` fails
 
@@ -301,6 +323,15 @@ When you finish testing, review the destroy plan before confirming removal of th
 terraform -chdir=terraform plan -destroy
 terraform -chdir=terraform destroy
 ```
+
+Stopping vLLM leaves EC2 running. Keep local state until teardown finishes. Check for retained object versions if S3 bucket deletion fails, and review agent-created CloudWatch log groups separately.
+
+## 🗺️ Next Steps
+
+- Verify reboot recovery, finish inference metric extraction and add dashboard widgets and alarms.
+- Pin the model revision and transitive dependencies, and retain the Terraform provider lock file.
+- Parameterize the remaining regional settings and move state to a separately managed backend.
+- Measure throughput, latency and GPU memory use with repeatable load tests.
 
 ## 📝 License
 
