@@ -1,8 +1,8 @@
 # 🚀 vLLM on AWS EC2 GPU Instances
 
-> A practical, production-oriented setup for serving LLMs with vLLM on NVIDIA GPU EC2 instances such as `g4dn`, `g5`, and similar accelerated instances.
+> A practical, Terraform-based setup for serving LLMs with vLLM on NVIDIA GPU EC2 instances such as `g4dn`, `g5`, and similar accelerated instances.
 
-[![Python](https://img.shields.io/badge/Python-3.13+-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.13-blue.svg)](https://www.python.org/)
 [![AWS](https://img.shields.io/badge/AWS-EC2-orange.svg)](https://aws.amazon.com/ec2/)
 [![vLLM](https://img.shields.io/badge/LLM-vLLM-green.svg)](https://docs.vllm.ai/)
 [![GPU](https://img.shields.io/badge/GPU-NVIDIA-76B900.svg)](https://www.nvidia.com/)
@@ -13,267 +13,135 @@
 
 This guide installs and runs **vLLM** on an AWS EC2 instance with an NVIDIA GPU. vLLM exposes an OpenAI-compatible API, allowing applications to call completion and chat-completion endpoints using familiar API patterns.
 
-It includes:
+### 🏁 Project Progress
 
-- NVIDIA GPU validation
-- Python virtual environment setup
-- vLLM installation
-- Small-model and 7B-model tests
-- CloudWatch NVIDIA GPU metrics
-- A persistent `systemd` service
-- Basic troubleshooting and operational checks
+| Milestone | Status |
+| --- | --- |
+| EC2 provisioning and automated bootstrap | ✅ Tested successfully on EC2 |
+| Chat inference | ✅ Tested successfully with the localhost request below |
+| Automatic startup after reboot | 🔎 Service enabled, reboot test pending |
+| CloudWatch and Prometheus monitoring | 🔎 Configured, end-to-end verification pending |
 
 ## ✨ Key Features
 
-- **GPU-accelerated inference** — Run LLMs on EC2 NVIDIA GPUs
-- **OpenAI-compatible API** — Use `/v1/completions` and `/v1/chat/completions` endpoints
-- **Small-model validation** — Start with `facebook/opt-125m`
-- **Larger-model example** — Run `Qwen/Qwen2.5-7B-Instruct`
-- **CloudWatch GPU monitoring** — Collect GPU utilization, VRAM usage, temperature, and power draw 
-- **systemd integration** — Start automatically after reboot and restart on failure
-- **Simple operational workflow** — Verify with `nvidia-smi`, service status, and logs
+- **GPU-accelerated inference** — Run Qwen2.5 on a `g4dn.xlarge` Spot instance.
+- **Automated installation** — Terraform passes the bootstrap script, model settings and pinned vLLM version to cloud-init.
+- **OpenAI-compatible API** — Test chat completions on `127.0.0.1:8000`.
+- **Persistent service** — systemd starts vLLM on boot and retries failed starts after 15 seconds.
+- **CloudWatch monitoring** — Collect GPU and memory metrics and scrape vLLM's Prometheus endpoint.
 
 ## 📋 Prerequisites
 
-- AWS EC2 GPU instance, for example:
-  - `g4dn.xlarge` with an NVIDIA T4 GPU
-  - `g5.xlarge` with an NVIDIA A10G GPU 
-- Amazon Linux 2023 or another `dnf`-based Linux distribution
-- NVIDIA driver installed and working
-- CUDA-compatible driver environment
-- An EC2 IAM role with CloudWatch metric publishing permissions if CloudWatch monitoring is enabled
-- Internet access for downloading Python packages and Hugging Face models
+Run Terraform **1.16.4** from the repository root. The defaults target `eu-central-1` and require AWS credentials with provisioning permissions, Spot quota and capacity for a `g4dn.xlarge`, and an SSH client.
 
-> **Recommended:** Use an AWS Deep Learning AMI or another image that already includes compatible NVIDIA drivers and CUDA components.
+Before deploying, check the following settings.
+
+- [AWS settings](terraform/variables.tf) use Windows paths under `C:/Users/tom/.aws/`. Override `shared_config_files` and `shared_credentials_files` if needed.
+- [EC2 settings](terraform/main.tf) reference key pair `ff-ec2-key` and AMI `ami-01450836fcc589c97`. Have the matching private key available. A replacement image needs `dnf`, the `ec2-user` account and working NVIDIA drivers.
+- [Terraform settings](terraform/terraform.tf) store state locally at `terraform/mystate/terraform.tfstate`. Keep this file for updates and cleanup. Terraform also provisions an S3 bucket and DynamoDB table for an optional remote backend. If the bucket name is taken, choose a unique `vpc_name` before applying.
 
 ## 🛠️ Installation
 
-### 1. Verify NVIDIA GPU
+### 1. Deploy the GPU instance
 
-Connect to the EC2 instance and verify that the NVIDIA driver can access the GPU.
+```sh
+terraform -chdir=terraform init
+terraform -chdir=terraform validate
+terraform -chdir=terraform plan
+terraform -chdir=terraform apply
+terraform -chdir=terraform output -raw test_gpu_ec2_public_ip
+```
+
+The last command prints a full SSH command. Adjust the private key path before running it. The [security group](terraform/security-groups.tf) allows SSH from the public IPv4 address detected when Terraform runs. The instance downloads packages and model weights through its public subnet. The private subnets have no NAT gateway.
+
+### 2. Follow installation and startup
+
+Terraform can finish while cloud-init is still installing packages. Connect over SSH and run these checks **on the EC2 instance**.
+
+Run one command at a time. Press **Ctrl+C** to exit a live log without stopping the installation or service.
+
+| Command | What to look for |
+| --- | --- |
+| `sudo tail -f /var/log/cloud-init-output.log` | Cloud-init progress and errors launching the bootstrap script |
+| `sudo tail -f /var/log/user-data.log` | Package installation, CUDA checks and the final `user-data completed` message |
+| `sudo journalctl -u vllm.service -f` | Model loading, API startup and runtime errors after the service starts |
+
+### 3. Verify NVIDIA GPU and vLLM
+
+Wait for cloud-init to finish, then check the GPU, service and API.
 
 ```bash
+sudo cloud-init status --wait
+sudo tail -n 50 /var/log/user-data.log
 nvidia-smi
+systemctl status vllm.service --no-pager
+curl -fsS http://localhost:8000/v1/models
 ```
 
-Expected output should show the GPU model, driver version, CUDA version, and active GPU processes.
-
-Example checks:
-
-```bash
-nvidia-smi
-lspci | grep -i nvidia
-```
-
-### 2. Install Python and build dependencies
-
-```bash
-sudo dnf install -y \
-  python3.13 \
-  python3.13-pip \
-  python3.13-devel \
-  git \
-  gcc \
-  gcc-c++
-```
-
-### 3. Create project directory and virtual environment
-
-```bash
-mkdir -p /home/ec2-user/vllm
-cd /home/ec2-user/vllm
-
-python3.13 -m venv .venv
-source .venv/bin/activate
-
-python -m pip install --upgrade pip
-```
-
-### 4. Install vLLM
-
-```bash
-source /home/ec2-user/vllm/.venv/bin/activate
-
-pip install vllm
-```
-
-Optional workaround if `torchcodec` causes dependency or runtime issues:
-
-```bash
-pip uninstall -y torchcodec
-```
-
-Confirm the installation:
-
-```bash
-vllm --help
-python -c "import vllm; print(vllm.__version__)"
-```
+The service can be active while the model is loading. If the API is unavailable, follow startup with `sudo journalctl -u vllm.service -f`. Wait for the model list to include `Qwen/Qwen2.5-0.5B-Instruct`.
 
 ## ▶️ Run a Test Model
 
-Start with a small model to validate CUDA, PyTorch, vLLM, networking, and API access before loading a larger model.
+### Qwen2.5-0.5B-Instruct
 
-### Start OPT-125M
+The bootstrap script starts the model for you. Check the settings in [scripts/model.cfg](scripts/model.cfg) before deploying.
 
-```bash
-source /home/ec2-user/vllm/.venv/bin/activate
-
-vllm serve facebook/opt-125m \
-  --host 127.0.0.1 \
-  --port 8000 \
-  --dtype float16 \
-  --gpu-memory-utilization 0.20 \
-  --max-model-len 512
+```dotenv
+MODEL=Qwen/Qwen2.5-0.5B-Instruct
+HOST=127.0.0.1
+PORT=8000
+DTYPE=half
+GPU_MEMORY_UTILIZATION=0.90
+MAX_MODEL_LEN=4096
 ```
 
-vLLM provides an OpenAI-compatible server interface for model inference. 
+### Test chat completions endpoint
 
-### Test completions endpoint
-
-Open a second SSH session and run:
+This request was tested on EC2. The `jq` filter prints the assistant's reply. Omit the pipe and filter to inspect the full JSON response.
 
 ```bash
-curl -s http://127.0.0.1:8000/v1/completions \
+curl -s http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "facebook/opt-125m",
-    "prompt": "AWS EC2 is",
-    "max_tokens": 30
-  }' | python3 -m json.tool
+    "model": "Qwen/Qwen2.5-0.5B-Instruct",
+    "messages": [{"role": "user", "content": "Hey, how are you doing?"}],
+    "max_tokens": 512
+  }' | jq -r '"\n" + .choices[0].message.content'
 ```
 
-Expected result:
+### 💻 Connect from your workstation
 
-```json
-{
-  "id": "cmpl-...",
-  "object": "text_completion",
-  "choices": [
-    {
-      "text": "...",
-      "index": 0
-    }
-  ]
-}
+To use the API from your workstation, open an SSH tunnel in a separate terminal. Replace the key path and public IP and leave the session open.
+
+```sh
+ssh -i /path/to/ff-ec2-key.pem -N -L 8000:127.0.0.1:8000 ec2-user@PUBLIC_IP
 ```
+
+Local clients can now use `http://127.0.0.1:8000/v1` without opening port 8000 in the security group.
 
 ## 🧠 Run a Larger Model
 
 `Qwen/Qwen2.5-7B-Instruct` is a useful next step for testing instruction-following chat workloads. Ensure your GPU has sufficient VRAM before starting it.
 
-### Start Qwen2.5-7B-Instruct
+For an optional 7B experiment, set `MODEL=Qwen/Qwen2.5-7B-Instruct` in [scripts/model.cfg](scripts/model.cfg) and update the chat request to match. Check GPU memory before deploying. The 7B model has not been verified on this setup.
 
-```bash
-source /home/ec2-user/vllm/.venv/bin/activate
+### Change the model or runtime
 
-vllm serve Qwen/Qwen2.5-7B-Instruct \
-  --host 127.0.0.1 \
-  --port 8000 \
-  --gpu-memory-utilization 0.90
-```
+Terraform embeds three files in EC2 user data.
 
-### Test chat completions endpoint
+| File | Purpose |
+| --- | --- |
+| [scripts/model.cfg](scripts/model.cfg) | Model ID, host, port, precision, GPU memory utilization and context length |
+| [scripts/requirements.txt](scripts/requirements.txt) | Pins `vllm==0.36.0` |
+| [scripts/userdata.sh](scripts/userdata.sh) | Configures CloudWatch, creates the Python 3.13 environment with uv, verifies CUDA and installs the systemd unit |
 
-```bash
-curl -s http://127.0.0.1:8000/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "Qwen/Qwen2.5-7B-Instruct",
-    "messages": [
-      {
-        "role": "user",
-        "content": "Explain Kubernetes in one sentence."
-      }
-    ],
-    "max_tokens": 100,
-    "temperature": 0.2
-  }' | python3 -m json.tool
-```
+The default model uses `half` precision, a GPU memory utilization target of `0.90` and a maximum context length of 4,096 tokens. If you change the port, update the Prometheus target in the bootstrap script and the client examples too.
+
+**Changes to rendered user data trigger instance replacement on apply.** Review the plan first. The encrypted 60 GiB gp3 root volume is deleted on termination, including local model caches and logs. Copy anything you need before replacing the instance.
 
 ## 📊 CloudWatch GPU Monitoring
 
-The Amazon CloudWatch Agent can collect NVIDIA GPU metrics from Linux servers through a `nvidia_gpu` section in its agent configuration. 
-
-### Required IAM permissions
-
-Attach an IAM instance profile that permits CloudWatch metric publishing. At minimum, the instance needs:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": [
-        "cloudwatch:PutMetricData",
-        "ec2:DescribeTags"
-      ],
-      "Resource": "*"
-    }
-  ]
-}
-```
-
-### Install CloudWatch Agent
-
-```bash
-sudo dnf install -y amazon-cloudwatch-agent
-```
-
-### Create CloudWatch Agent config
-
-```bash
-sudo tee /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json >/dev/null <<'EOF'
-{
-  "agent": {
-    "metrics_collection_interval": 60
-  },
-  "metrics": {
-    "namespace": "GPU/vLLM",
-    "append_dimensions": {
-      "InstanceId": "${aws:InstanceId}",
-      "InstanceType": "${aws:InstanceType}"
-    },
-    "metrics_collected": {
-      "nvidia_gpu": {
-        "measurement": [
-          "utilization_gpu",
-          "utilization_memory",
-          "memory_total",
-          "memory_used",
-          "memory_free",
-          "temperature_gpu",
-          "power_draw"
-        ],
-        "metrics_collection_interval": 60
-      },
-      "mem": {
-        "measurement": [
-          "mem_used_percent",
-          "mem_available",
-          "mem_used",
-          "mem_total"
-        ],
-        "metrics_collection_interval": 60
-      }
-    }
-  }
-}
-EOF
-```
-
-The CloudWatch agent supports GPU utilization, memory utilization, total/used/free memory, GPU temperature, and power-draw metrics. 
-
-### Start CloudWatch Agent
-
-```bash
-sudo /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
-  -a fetch-config \
-  -m ec2 \
-  -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json \
-  -s
-```
+Terraform attaches `CloudWatchAgentServerPolicy` to the EC2 role. The [bootstrap script](scripts/userdata.sh) installs the agent and writes its GPU, host memory and Prometheus configuration.
 
 ### Verify CloudWatch Agent
 
@@ -288,71 +156,38 @@ sudo tail -f \
   /opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log
 ```
 
-Metrics will be available in the CloudWatch namespace:
+### Check Prometheus and CloudWatch
 
-```text
-GPU/vLLM
+The CloudWatch agent collects GPU and host memory metrics every 60 seconds and scrapes the local vLLM Prometheus endpoint at the same interval. Run these checks on EC2 after sending inference requests.
+
+```bash
+curl -fsS http://127.0.0.1:8000/metrics | grep '^vllm:' | head
+systemctl status amazon-cloudwatch-agent --no-pager
+sudo tail -n 50 /opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log
 ```
+
+In CloudWatch, check for recent GPU and memory data in `GPU/vLLM`, scrape events in the `/aws/ec2/vllm-metrics` log group and inference metrics in `vLLM/Inference`. Review the [dashboard](terraform/test_gpu_ec2.json) named `CloudWatch-Dashboard-4-test-gpu-ec2-resource` in `eu-central-1`.
 
 ## ⚙️ Run vLLM as a Service
 
-Running vLLM through `systemd` allows the server to start after reboot and restart automatically if it fails.
+The bootstrap script creates `/etc/systemd/system/vllm.service` and runs it as `ec2-user` from `/home/ec2-user/vllm`. The service reads its settings from `/home/ec2-user/vllm/model.cfg`.
 
-### Create systemd unit file
+### Manage the service
 
-```bash
-sudo tee /etc/systemd/system/vllm.service > /dev/null <<'EOF'
-[Unit]
-Description=vLLM Inference Server
-After=network.target
-Wants=network.target
+| Command | Action |
+| --- | --- |
+| `sudo systemctl status vllm` | Check service status and recent log entries |
+| `sudo systemctl start vllm` | Start the service |
+| `sudo systemctl stop vllm` | Stop the service |
+| `sudo systemctl restart vllm` | Restart the service and reload the model |
+| `sudo systemctl disable vllm` | Disable automatic startup on boot without stopping the running service |
+| `sudo systemctl enable vllm` | Restore automatic startup on boot |
+| `sudo journalctl -u vllm -f` | Follow live service logs |
+| `sudo journalctl -u vllm -b` | Show service logs since the current EC2 boot |
 
-[Service]
-Type=simple
-User=ec2-user
-WorkingDirectory=/home/ec2-user/vllm
+### 🔄 Verify automatic startup
 
-ExecStart=/bin/bash -c 'source /home/ec2-user/vllm/.venv/bin/activate && exec vllm serve facebook/opt-125m \
-  --host 0.0.0.0 \
-  --port 8000 \
-  --dtype float16 \
-  --gpu-memory-utilization 0.20 \
-  --max-model-len 512'
-
-Restart=always
-RestartSec=5
-LimitNOFILE=65535
-
-StandardOutput=append:/var/log/vllm.log
-StandardError=append:/var/log/vllm.log
-
-[Install]
-WantedBy=multi-user.target
-EOF
-```
-
-### Enable and start
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now vllm.service
-
-sudo systemctl status vllm.service
-```
-
-### View logs
-
-```bash
-tail -f /var/log/vllm.log
-```
-
-### Restart after configuration changes
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl restart vllm.service
-sudo systemctl status vllm.service
-```
+To verify boot recovery, reboot during a planned interruption, reconnect and repeat the model list and chat requests without manually starting vLLM. Systemd retries failed service starts after 15 seconds. A Spot interruption terminates the one-time instance, so use Terraform to provision a replacement.
 
 ## 🔐 Security Notes
 
@@ -369,7 +204,7 @@ sudo systemctl status vllm.service
 | `nvidia-smi` | Show GPU health, utilization, VRAM usage, and processes |
 | `sudo systemctl status vllm.service` | Check vLLM service state |
 | `sudo journalctl -u vllm.service -f` | Stream vLLM systemd logs |
-| `tail -f /var/log/vllm.log` | Stream vLLM application logs |
+| `sudo tail -f /var/log/user-data.log` | Follow the bootstrap script |
 | `sudo systemctl restart vllm.service` | Restart the vLLM server |
 | `sudo systemctl status amazon-cloudwatch-agent` | Check CloudWatch Agent state |
 | `curl http://127.0.0.1:8000/v1/models` | Check vLLM API availability |
@@ -406,8 +241,8 @@ NVIDIA ...
 
 ### Out of memory errors
 
-- Lower `--gpu-memory-utilization`, for example from `0.90` to `0.75`.
-- Reduce `--max-model-len`.
+- Lower `GPU_MEMORY_UTILIZATION`, for example from `0.90` to `0.75`.
+- Reduce `MAX_MODEL_LEN`.
 - Use a smaller model.
 - Check current VRAM consumers with:
 
@@ -420,7 +255,7 @@ nvidia-smi
 ```bash
 sudo systemctl status vllm.service
 sudo journalctl -u vllm.service -n 100 --no-pager
-tail -n 100 /var/log/vllm.log
+sudo tail -n 100 /var/log/user-data.log
 ```
 
 Common causes include:
@@ -430,26 +265,42 @@ Common causes include:
 - Incorrect model name
 - Missing NVIDIA drivers
 - No outbound access to Hugging Face model downloads
-- Permission issues writing to `/var/log/vllm.log`
+- Permission issues reading the model configuration or writing to the model cache
 
 ## 📁 Project Structure
 
 ```text
 .
-├── README.md                         # Installation and operational documentation
-├── vllm.service                      # Optional systemd unit file
-└── amazon-cloudwatch-agent.json      # Optional CloudWatch Agent configuration
+├── README.md
+├── scripts/
+│   ├── model.cfg            # Model and server settings
+│   ├── requirements.txt     # Pinned vLLM version
+│   └── userdata.sh          # Cloud-init bootstrap and systemd service
+└── terraform/
+    ├── main.tf              # VPC, EC2, IAM and user data
+    ├── monitoring.tf        # CloudWatch dashboard and telemetry
+    ├── test_gpu_ec2.json    # Dashboard widgets
+    ├── security-groups.tf   # SSH access
+    ├── terraform.tf         # Providers and state backend
+    ├── variables.tf         # AWS and environment settings
+    └── outputs.tf           # SSH command and resource details
 ```
 
 ## 🔧 Customization Ideas
 
 - Replace `facebook/opt-125m` with your preferred Hugging Face model.
-- Configure `Qwen/Qwen2.5-7B-Instruct` as the default systemd service model.
 - Add a reverse proxy such as NGINX with TLS and authentication.
 - Add CloudWatch alarms for GPU temperature, GPU utilization, and VRAM pressure.
 - Store Hugging Face model cache on a dedicated gp3 EBS volume.
-- Add Prometheus metrics and Grafana dashboards for model-level observability.
-- Use Terraform or CloudFormation to provision the instance profile, security group, CloudWatch alarms, and EC2 instance.
+
+## 🧹 Clean Up
+
+When you finish testing, review the destroy plan before confirming removal of the lab resources.
+
+```sh
+terraform -chdir=terraform plan -destroy
+terraform -chdir=terraform destroy
+```
 
 ## 📝 License
 

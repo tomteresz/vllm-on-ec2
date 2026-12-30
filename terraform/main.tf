@@ -115,10 +115,10 @@ resource "aws_route_table" "main-rtb-public" {
 resource "aws_route_table" "main-rtb-private1-eu-central-1a" {
   vpc_id = aws_vpc.main-vpc.id
 
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.vpc-nat.id
-  }
+  # route {
+  #   cidr_block     = "0.0.0.0/0"
+  #   nat_gateway_id = aws_nat_gateway.vpc-nat.id
+  # }
 
   tags = {
     "Name" = "main-rtb-private1-eu-central-1a"
@@ -129,10 +129,10 @@ resource "aws_route_table" "main-rtb-private1-eu-central-1a" {
 resource "aws_route_table" "main-rtb-private2-eu-central-1b" {
   vpc_id = aws_vpc.main-vpc.id
 
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.vpc-nat.id
-  }
+  # route {
+  #   cidr_block     = "0.0.0.0/0"
+  #   nat_gateway_id = aws_nat_gateway.vpc-nat.id
+  # }
 
   tags = {
     "Name" = "main-rtb-private2-eu-central-1b"
@@ -143,10 +143,10 @@ resource "aws_route_table" "main-rtb-private2-eu-central-1b" {
 resource "aws_route_table" "main-rtb-private3-eu-central-1c" {
   vpc_id = aws_vpc.main-vpc.id
 
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.vpc-nat.id
-  }
+  # route {
+  #   cidr_block     = "0.0.0.0/0"
+  #   nat_gateway_id = aws_nat_gateway.vpc-nat.id
+  # }
 
   tags = {
     "Name" = "main-rtb-private3-eu-central-1c"
@@ -197,14 +197,14 @@ resource "aws_internet_gateway" "main-igw" {
   }
 }
 
-resource "aws_nat_gateway" "vpc-nat" {
-  vpc_id            = aws_vpc.main-vpc.id
-  availability_mode = "regional"
-  depends_on        = [aws_internet_gateway.main-igw]
-  tags = {
-    Name = "${local.env_name}-nat"
-  }
-}
+# resource "aws_nat_gateway" "vpc-nat" {
+#   vpc_id            = aws_vpc.main-vpc.id
+#   availability_mode = "regional"
+#   depends_on        = [aws_internet_gateway.main-igw]
+#   tags = {
+#     Name = "${local.env_name}-nat"
+#   }
+# }
 
 data "http" "my_ip" {
   url = "https://checkip.amazonaws.com/"
@@ -267,11 +267,26 @@ resource "aws_instance" "test_gpu_ec2" {
     }
   }
 
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required"
+  }
+
   vpc_security_group_ids = [
     aws_security_group.access_sg.id
   ]
 
-  user_data = file("${path.module}/userdata.sh")
+  user_data = replace(
+    replace(
+      file("${path.module}/../scripts/userdata.sh"),
+      "__REQUIREMENTS__",
+      file("${path.module}/../scripts/requirements.txt")
+    ),
+    "__MODEL_CONFIG__",
+    file("${path.module}/../scripts/model.cfg")
+  )
+
+  user_data_replace_on_change = true
 
   tags = {
     "Name"  = "dev-gpu-node"
