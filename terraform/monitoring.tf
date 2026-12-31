@@ -7,3 +7,14 @@ resource "aws_cloudwatch_dashboard" "test_gpu_ec2" {
 
   dashboard_body = file("${path.module}/test_gpu_ec2.json")
 }
+
+resource "aws_cloudwatch_dashboard" "vllm_inference" {
+  dashboard_name = "CloudWatch-Dashboard-vLLM-Inference"
+
+  dashboard_body = templatefile("${path.module}/vllm_inference.json", {
+    model_name = trimspace(regex(
+      "(?m)^MODEL=(.+)$",
+      file("${path.module}/../scripts/model.cfg")
+    )[0])
+  })
+}

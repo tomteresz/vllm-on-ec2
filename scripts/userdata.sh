@@ -47,13 +47,34 @@ cat > "$CONFIG_PATH" <<'EOF'
       }
     }
   },
-    "logs": {
+  "logs": {
     "metrics_collected": {
       "prometheus": {
         "log_group_name": "/aws/ec2/vllm-metrics",
         "prometheus_config_path": "/opt/aws/amazon-cloudwatch-agent/etc/prometheus.yaml",
         "emf_processor": {
-          "metric_namespace": "vLLM/Inference"
+          "metric_namespace": "vLLM/Inference",
+          "metric_declaration_dedup": true,
+          "metric_declaration": [
+            {
+              "source_labels": ["job"],
+              "label_matcher": "^vllm$",
+              "dimensions": [
+                ["job", "model_name"]
+              ],
+              "metric_selectors": [
+                "^vllm:num_requests_running$",
+                "^vllm:num_requests_waiting$",
+                "^vllm:kv_cache_usage_perc$",
+                "^vllm:prefix_cache_queries_total$",
+                "^vllm:prefix_cache_hits_total$",
+                "^vllm:prompt_tokens_total$",
+                "^vllm:generation_tokens_total$",
+                "^vllm:request_success_total$",
+                "^vllm:num_preemptions_total$"
+              ]
+            }
+          ]
         }
       }
     }
@@ -64,18 +85,18 @@ EOF
 cat > "$PROMETHEUS_CONFIG_PATH" <<'EOF'
 global:
   scrape_interval: 60s
-  scrape_timeout: 50s
+  scrape_timeout: 10s
 
 scrape_configs:
   - job_name: 'vllm'
     metrics_path: '/metrics'
+
     static_configs:
       - targets: ['127.0.0.1:8000']
-    
-    # Filter metrics after scraping, keeping only specified metrics
+
     metric_relabel_configs:
       - source_labels: [__name__]
-        regex: '^(vllm:num_requests_running|vllm:kv_cache_usage_perc|vllm:prefix_cache_queries|vllm:prefix_cache_hits|vllm:prompt_tokens_total|vllm:generation_tokens_total)$'
+        regex: 'vllm:(num_requests_running|num_requests_waiting|kv_cache_usage_perc|prefix_cache_queries_total|prefix_cache_hits_total|prompt_tokens_total|generation_tokens_total|request_success_total|num_preemptions_total)'
         action: keep
 EOF
 

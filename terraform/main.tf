@@ -27,8 +27,9 @@ resource "aws_vpc_dhcp_options_association" "myaws-lab-dhcp-dns" {
 
 #create-public-subnet-1a
 resource "aws_subnet" "main-subnet-public1-eu-central-1a" {
-  vpc_id     = aws_vpc.main-vpc.id
-  cidr_block = "192.168.100.0/27"
+  vpc_id            = aws_vpc.main-vpc.id
+  cidr_block        = "192.168.100.0/27"
+  availability_zone = "eu-central-1a"
 
   tags = {
     "Name" = "main-subnet-public1-eu-central-1a"
@@ -37,8 +38,9 @@ resource "aws_subnet" "main-subnet-public1-eu-central-1a" {
 
 #create-public-subnet-1b
 resource "aws_subnet" "main-subnet-public2-eu-central-1b" {
-  vpc_id     = aws_vpc.main-vpc.id
-  cidr_block = "192.168.100.32/27"
+  vpc_id            = aws_vpc.main-vpc.id
+  cidr_block        = "192.168.100.32/27"
+  availability_zone = "eu-central-1b"
 
   tags = {
     "Name" = "main-subnet-public2-eu-central-1b"
@@ -47,8 +49,9 @@ resource "aws_subnet" "main-subnet-public2-eu-central-1b" {
 
 #create-public-subnet-1c
 resource "aws_subnet" "main-subnet-public3-eu-central-1c" {
-  vpc_id     = aws_vpc.main-vpc.id
-  cidr_block = "192.168.100.64/27"
+  vpc_id            = aws_vpc.main-vpc.id
+  cidr_block        = "192.168.100.64/27"
+  availability_zone = "eu-central-1c"
 
   tags = {
     "Name" = "main-subnet-public3-eu-central-1c"
@@ -230,12 +233,18 @@ resource "aws_iam_role" "test_gpu_ec2_role" {
 }
 
 # 2. Attach your policy to the role
-resource "aws_iam_role_policy_attachment" "test_gpu_ec2_policy" {
+resource "aws_iam_role_policy_attachment" "test_gpu_ec2_policy_cwagentsrv" {
   role       = aws_iam_role.test_gpu_ec2_role.name
   policy_arn = "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy" # your created policy
 }
 
-# 3. Instance profile - the "container" EC2 actually uses
+# 3. Attach your policy to the role
+resource "aws_iam_role_policy_attachment" "test_gpu_ec2_policy_cwread" {
+  role       = aws_iam_role.test_gpu_ec2_role.name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess" # your created policy
+}
+
+# 4. Instance profile - the "container" EC2 actually uses
 resource "aws_iam_instance_profile" "test_gpu_ec2_profile" {
   name = "test_gpu_ec2_profile"
   role = aws_iam_role.test_gpu_ec2_role.name
@@ -294,4 +303,11 @@ resource "aws_instance" "test_gpu_ec2" {
     "env"   = "${local.env_name}"
     "gpu"   = "yes"
   }
+
+  depends_on = [
+    aws_iam_role_policy_attachment.test_gpu_ec2_policy_cwagentsrv,
+    aws_iam_role_policy_attachment.test_gpu_ec2_policy_cwread,
+    aws_route_table_association.main-rtb-public
+  ]
 }
+

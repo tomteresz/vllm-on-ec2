@@ -20,7 +20,7 @@ This guide installs and runs **vLLM** on an AWS EC2 instance with an NVIDIA GPU.
 | EC2 provisioning and automated bootstrap | ✅ Tested successfully on EC2 |
 | Chat inference | ✅ Tested successfully with the localhost request below |
 | Automatic startup after reboot | 🔎 Service enabled, reboot test pending |
-| CloudWatch and Prometheus monitoring | 🔎 Configured, end-to-end verification pending |
+| CloudWatch and Prometheus monitoring | ✅ Verified in CloudWatch dashboards |
 
 ## ✨ Key Features
 
@@ -32,7 +32,7 @@ This guide installs and runs **vLLM** on an AWS EC2 instance with an NVIDIA GPU.
 
 ## 🏗️ Architecture
 
-The GPU host runs in a public subnet with an encrypted root volume. Terraform requires IMDSv2 and attaches an IAM role for CloudWatch. Use SSH for administration and tunnel API traffic to the loopback interface.
+Terraform creates public subnets in `eu-central-1a`, `eu-central-1b` and `eu-central-1c`. The GPU host uses the first subnet in `eu-central-1a` and an encrypted root volume. Terraform requires IMDSv2 and attaches an IAM role for CloudWatch. Use SSH for administration and tunnel API traffic to the loopback interface.
 
 ```text
 Workstation  ── SSH tunnel ──►  EC2  ──►  vLLM on localhost:8000
@@ -44,7 +44,7 @@ CloudWatch   ◄────────────────────  Cl
 
 ## 📋 Prerequisites
 
-Run Terraform **1.16.4** from the repository root. The defaults target `eu-central-1` and require AWS credentials with provisioning permissions, Spot quota and capacity for a `g4dn.xlarge`, and an SSH client.
+Run Terraform **1.16.4** from the repository root. The defaults target `eu-central-1` and require AWS credentials with provisioning permissions, Spot quota and capacity for a `g4dn.xlarge` in `eu-central-1a`, and an SSH client.
 
 Before deploying, check the following settings.
 
@@ -103,8 +103,8 @@ MODEL=Qwen/Qwen2.5-0.5B-Instruct
 HOST=127.0.0.1
 PORT=8000
 DTYPE=half
-GPU_MEMORY_UTILIZATION=0.90
-MAX_MODEL_LEN=4096
+GPU_MEMORY_UTILIZATION=0.75
+MAX_MODEL_LEN=1024
 ```
 
 ### Test chat completions endpoint
@@ -147,13 +147,13 @@ Terraform embeds three files in EC2 user data.
 | [scripts/requirements.txt](scripts/requirements.txt) | Pins `vllm==0.36.0` |
 | [scripts/userdata.sh](scripts/userdata.sh) | Configures CloudWatch, creates the Python 3.13 environment with uv, verifies CUDA and installs the systemd unit |
 
-The default model uses `half` precision, a GPU memory utilization target of `0.90` and a maximum context length of 4,096 tokens. If you change the port, update the Prometheus target in the bootstrap script and the client examples too.
+The default model uses `half` precision, a GPU memory utilization target of `0.75` and a maximum context length of 1,024 tokens shared between the prompt and response. If you change the port, update the Prometheus target in the bootstrap script and the client examples too.
 
 **Changes to rendered user data trigger instance replacement on apply.** Review the plan first. The encrypted 60 GiB gp3 root volume is deleted on termination, including local model caches and logs. Copy anything you need before replacing the instance.
 
 ## 📊 CloudWatch GPU Monitoring
 
-Terraform attaches `CloudWatchAgentServerPolicy` to the EC2 role. The [bootstrap script](scripts/userdata.sh) installs the agent and writes its GPU, host memory and Prometheus configuration.
+Terraform waits for the public route table association and both EC2 role policy attachments (`CloudWatchAgentServerPolicy` and `CloudWatchReadOnlyAccess`) before launching the instance. The [bootstrap script](scripts/userdata.sh) installs the agent and writes its GPU, host memory and Prometheus configuration.
 
 ### Verify CloudWatch Agent
 
@@ -170,7 +170,7 @@ sudo tail -f \
 
 ### Check Prometheus and CloudWatch
 
-The CloudWatch agent collects GPU and host memory metrics every 60 seconds and scrapes the local vLLM Prometheus endpoint at the same interval. Run these checks on EC2 after sending inference requests.
+The CloudWatch agent collects GPU and host memory metrics every 60 seconds and scrapes the local vLLM Prometheus endpoint at the same interval with a 10-second timeout. Run these checks on EC2 after sending inference requests.
 
 ```bash
 curl -fsS http://127.0.0.1:8000/metrics | grep '^vllm:' | head
@@ -178,10 +178,34 @@ systemctl status amazon-cloudwatch-agent --no-pager
 sudo tail -n 50 /opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log
 ```
 
-In CloudWatch, check for recent GPU and memory data in `GPU/vLLM`, scrape events in the `/aws/ec2/vllm-metrics` log group and inference metrics in `vLLM/Inference`. Review the [dashboard](terraform/test_gpu_ec2.json) named `CloudWatch-Dashboard-4-test-gpu-ec2-resource` in `eu-central-1`.
+In CloudWatch, check for host metrics in `GPU/vLLM` and scrape events in the `/aws/ec2/vllm-metrics` log group. The agent selects nine Prometheus metrics for the `vllm` job and uses Embedded Metric Format (EMF) to publish them to `vLLM/Inference` with the dimensions `job` and `model_name`.
 
-**Metric extraction still needs verification.** The agent sets the inference namespace without defining `metric_declaration` selectors or dimensions. Inspect the emitted events and verify that CloudWatch extracts the expected metrics before configuring alarms. See the [AWS Prometheus configuration guide](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Agent-PrometheusEC2.html).
+[Terraform](terraform/monitoring.tf) creates two dashboards with widgets for `eu-central-1`.
 
+| Dashboard | What to check |
+| --- | --- |
+| [CloudWatch-Dashboard-4-test-gpu-ec2-resource](terraform/test_gpu_ec2.json) | CPU, RAM, network traffic, EC2 status checks, GPU utilization, VRAM, temperature and power draw |
+| [CloudWatch-Dashboard-vLLM-Inference](terraform/vllm_inference.json) | Prompt and generation tokens per second, running and waiting requests, KV cache usage, prefix cache activity and hit ratio, completed requests and preemptions |
+
+Both dashboards are receiving CloudWatch data. The screenshots below show the EC2 and GPU resource metrics and vLLM inference metrics during test traffic. The KV cache and prefix cache hit ratio remain at zero in this sample, which is expected when the workload does not reuse cached prefixes. Terraform reads `MODEL` from [scripts/model.cfg](scripts/model.cfg) when rendering the inference dashboard. Changing the model only on EC2 leaves dashboard widgets filtering for the previous model.
+
+### Verified dashboards
+
+Dashboard list in CloudWatch
+
+![CloudWatch dashboard list](docs/images/cloudwatch-dashboards.png)
+
+EC2 and GPU metrics
+
+![EC2 and GPU monitoring dashboard, upper widgets](docs/images/ec2-gpu-monitoring-top.png)
+
+![EC2 and GPU monitoring dashboard, lower widgets](docs/images/ec2-gpu-monitoring-detail.png)
+
+vLLM inference metrics during test traffic
+
+![vLLM inference dashboard, throughput and request metrics](docs/images/vllm-inference-top.png)
+
+![vLLM inference dashboard, cache and completion metrics](docs/images/vllm-inference-detail.png)
 ## ⚙️ Run vLLM as a Service
 
 The bootstrap script creates `/etc/systemd/system/vllm.service` and runs it as `ec2-user` from `/home/ec2-user/vllm`. The service reads its settings from `/home/ec2-user/vllm/model.cfg`.
@@ -263,7 +287,7 @@ NVIDIA ...
 
 ### Out of memory errors
 
-- Lower `GPU_MEMORY_UTILIZATION`, for example from `0.90` to `0.75`.
+- If other processes need GPU memory, lower `GPU_MEMORY_UTILIZATION` from `0.75` and check the startup logs for available KV cache space.
 - Reduce `MAX_MODEL_LEN`.
 - Use a smaller model.
 - Check current VRAM consumers with:
@@ -300,8 +324,9 @@ Common causes include:
 │   └── userdata.sh          # Cloud-init bootstrap and systemd service
 └── terraform/
     ├── main.tf              # VPC, EC2, IAM and user data
-    ├── monitoring.tf        # CloudWatch dashboard and telemetry
-    ├── test_gpu_ec2.json    # Dashboard widgets
+    ├── monitoring.tf        # CloudWatch dashboards and telemetry
+    ├── test_gpu_ec2.json    # EC2 and GPU dashboard
+    ├── vllm_inference.json  # Model-specific inference dashboard
     ├── security-groups.tf   # SSH access
     ├── terraform.tf         # Providers and state backend
     ├── variables.tf         # AWS and environment settings
@@ -310,7 +335,7 @@ Common causes include:
 
 ## 🔧 Customization Ideas
 
-- Replace `facebook/opt-125m` with your preferred Hugging Face model.
+- Replace `Qwen/Qwen2.5-0.5B-Instruct` with your preferred Hugging Face model.
 - Add a reverse proxy such as NGINX with TLS and authentication.
 - Add CloudWatch alarms for GPU temperature, GPU utilization, and VRAM pressure.
 - Store Hugging Face model cache on a dedicated gp3 EBS volume.
@@ -328,7 +353,7 @@ Stopping vLLM leaves EC2 running. Keep local state until teardown finishes. Chec
 
 ## 🗺️ Next Steps
 
-- Verify reboot recovery, finish inference metric extraction and add dashboard widgets and alarms.
+- Verify reboot recovery, confirm inference metrics reach the dashboard and add alarms.
 - Pin the model revision and transitive dependencies, and retain the Terraform provider lock file.
 - Parameterize the remaining regional settings and move state to a separately managed backend.
 - Measure throughput, latency and GPU memory use with repeatable load tests.

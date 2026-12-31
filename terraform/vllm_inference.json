@@ -1,0 +1,397 @@
+{
+    "start": "-PT3H",
+    "periodOverride": "inherit",
+    "widgets": [
+        {
+            "type": "metric",
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 6,
+            "properties": {
+                "metrics": [
+                    [
+                        "vLLM/Inference",
+                        "vllm:generation_tokens_total",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m1",
+                            "label": "generation_tokens_total",
+                            "visible": false,
+                            "stat": "Sum"
+                        }
+                    ],
+                    [
+                        {
+                            "expression": "m1/PERIOD(m1)",
+                            "id": "e1",
+                            "label": "Generation tokens/s"
+                        }
+                    ]
+                ],
+                "view": "timeSeries",
+                "region": "eu-central-1",
+                "period": 60,
+                "stat": "Sum",
+                "stacked": false,
+                "title": "Generation tokens/s",
+                "legend": {
+                    "position": "bottom"
+                },
+                "yAxis": {
+                    "left": {
+                        "min": 0
+                    }
+                }
+            }
+        },
+        {
+            "type": "metric",
+            "x": 12,
+            "y": 0,
+            "width": 12,
+            "height": 6,
+            "properties": {
+                "metrics": [
+                    [
+                        "vLLM/Inference",
+                        "vllm:prompt_tokens_total",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m1",
+                            "label": "prompt_tokens_total",
+                            "visible": false,
+                            "stat": "Sum"
+                        }
+                    ],
+                    [
+                        {
+                            "expression": "m1/PERIOD(m1)",
+                            "id": "e1",
+                            "label": "Prompt tokens/s"
+                        }
+                    ]
+                ],
+                "view": "timeSeries",
+                "region": "eu-central-1",
+                "period": 60,
+                "stat": "Sum",
+                "stacked": false,
+                "title": "Prompt tokens/s",
+                "legend": {
+                    "position": "bottom"
+                },
+                "yAxis": {
+                    "left": {
+                        "min": 0
+                    }
+                }
+            }
+        },
+        {
+            "type": "metric",
+            "x": 0,
+            "y": 6,
+            "width": 12,
+            "height": 6,
+            "properties": {
+                "metrics": [
+                    [
+                        "vLLM/Inference",
+                        "vllm:num_requests_running",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m1",
+                            "label": "Running",
+                            "visible": true,
+                            "stat": "Average"
+                        }
+                    ],
+                    [
+                        "vLLM/Inference",
+                        "vllm:num_requests_waiting",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m2",
+                            "label": "Waiting",
+                            "visible": true,
+                            "stat": "Average"
+                        }
+                    ]
+                ],
+                "view": "timeSeries",
+                "region": "eu-central-1",
+                "period": 60,
+                "stat": "Average",
+                "stacked": false,
+                "title": "Running and waiting requests",
+                "legend": {
+                    "position": "bottom"
+                },
+                "yAxis": {
+                    "left": {
+                        "min": 0
+                    }
+                }
+            }
+        },
+        {
+            "type": "metric",
+            "x": 12,
+            "y": 6,
+            "width": 12,
+            "height": 6,
+            "properties": {
+                "metrics": [
+                    [
+                        "vLLM/Inference",
+                        "vllm:kv_cache_usage_perc",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m1",
+                            "label": "kv_cache_usage_perc",
+                            "visible": false,
+                            "stat": "Average"
+                        }
+                    ],
+                    [
+                        {
+                            "expression": "100*m1",
+                            "id": "e1",
+                            "label": "KV cache usage (%)"
+                        }
+                    ]
+                ],
+                "view": "timeSeries",
+                "region": "eu-central-1",
+                "period": 60,
+                "stat": "Average",
+                "stacked": false,
+                "title": "KV cache usage (%)",
+                "legend": {
+                    "position": "bottom"
+                },
+                "yAxis": {
+                    "left": {
+                        "min": 0,
+                        "max": 100
+                    }
+                }
+            }
+        },
+        {
+            "type": "metric",
+            "x": 0,
+            "y": 12,
+            "width": 12,
+            "height": 6,
+            "properties": {
+                "metrics": [
+                    [
+                        "vLLM/Inference",
+                        "vllm:prefix_cache_hits_total",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m1",
+                            "label": "prefix_cache_hits_total",
+                            "visible": false,
+                            "stat": "Sum"
+                        }
+                    ],
+                    [
+                        "vLLM/Inference",
+                        "vllm:prefix_cache_queries_total",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m2",
+                            "label": "prefix_cache_queries_total",
+                            "visible": false,
+                            "stat": "Sum"
+                        }
+                    ],
+                    [
+                        {
+                            "expression": "IF(m2>0,100*m1/m2,0)",
+                            "id": "e1",
+                            "label": "Prefix cache hit ratio (%)"
+                        }
+                    ]
+                ],
+                "view": "timeSeries",
+                "region": "eu-central-1",
+                "period": 60,
+                "stat": "Sum",
+                "stacked": false,
+                "title": "Prefix cache hit ratio (%)",
+                "legend": {
+                    "position": "bottom"
+                },
+                "yAxis": {
+                    "left": {
+                        "min": 0,
+                        "max": 100
+                    }
+                }
+            }
+        },
+        {
+            "type": "metric",
+            "x": 12,
+            "y": 12,
+            "width": 12,
+            "height": 6,
+            "properties": {
+                "metrics": [
+                    [
+                        "vLLM/Inference",
+                        "vllm:request_success_total",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m1",
+                            "label": "request_success_total",
+                            "visible": false,
+                            "stat": "Sum"
+                        }
+                    ],
+                    [
+                        {
+                            "expression": "m1/PERIOD(m1)",
+                            "id": "e1",
+                            "label": "Completed requests/s"
+                        }
+                    ]
+                ],
+                "view": "timeSeries",
+                "region": "eu-central-1",
+                "period": 60,
+                "stat": "Sum",
+                "stacked": false,
+                "title": "Completed requests/s",
+                "legend": {
+                    "position": "bottom"
+                },
+                "yAxis": {
+                    "left": {
+                        "min": 0
+                    }
+                }
+            }
+        },
+        {
+            "type": "metric",
+            "x": 0,
+            "y": 18,
+            "width": 12,
+            "height": 6,
+            "properties": {
+                "metrics": [
+                    [
+                        "vLLM/Inference",
+                        "vllm:num_preemptions_total",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m1",
+                            "label": "num_preemptions_total",
+                            "visible": true,
+                            "stat": "Sum"
+                        }
+                    ]
+                ],
+                "view": "timeSeries",
+                "region": "eu-central-1",
+                "period": 60,
+                "stat": "Sum",
+                "stacked": false,
+                "title": "Request preemptions per minute",
+                "legend": {
+                    "position": "bottom"
+                },
+                "yAxis": {
+                    "left": {
+                        "min": 0
+                    }
+                }
+            }
+        },
+        {
+            "type": "metric",
+            "x": 12,
+            "y": 18,
+            "width": 12,
+            "height": 6,
+            "properties": {
+                "metrics": [
+                    [
+                        "vLLM/Inference",
+                        "vllm:prefix_cache_queries_total",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m1",
+                            "label": "Queries",
+                            "visible": true,
+                            "stat": "Sum"
+                        }
+                    ],
+                    [
+                        "vLLM/Inference",
+                        "vllm:prefix_cache_hits_total",
+                        "job",
+                        "vllm",
+                        "model_name",
+                        "${model_name}",
+                        {
+                            "id": "m2",
+                            "label": "Hits",
+                            "visible": true,
+                            "stat": "Sum"
+                        }
+                    ]
+                ],
+                "view": "timeSeries",
+                "region": "eu-central-1",
+                "period": 60,
+                "stat": "Sum",
+                "stacked": false,
+                "title": "Prefix cache queries and hits per minute",
+                "legend": {
+                    "position": "bottom"
+                },
+                "yAxis": {
+                    "left": {
+                        "min": 0
+                    }
+                }
+            }
+        }
+    ]
+}
